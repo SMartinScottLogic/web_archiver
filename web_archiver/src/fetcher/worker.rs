@@ -170,7 +170,7 @@ where
     {
         let database_span = debug_span!("save_content.database");
         let _database_guard = database_span.enter();
-        db.mark_article(task.article_id, "complete")?;
+        db.mark_url(task.url_id, "complete_media")?;
     }
 
     Ok(())
@@ -273,6 +273,7 @@ fn media_directory(archive_dir: &Path, content_type: Option<&(String, String)>) 
 #[cfg(test)]
 mod tests {
     use common::types::{FetchTask, Priority};
+    use tempfile::tempdir;
     use tokio::sync::mpsc;
 
     use crate::{
@@ -397,6 +398,38 @@ mod tests {
 
         assert!(rx.try_recv().is_err());
         assert_eq!(rx_failed.try_recv().unwrap().url_id, 19);
+    }
+
+    #[test]
+    fn test_saving_media_marks_only_its_url_complete_media() {
+        let dir = tempdir().unwrap();
+        let filename = dir.path().join("media").join("image.png");
+        let mut db = MockFrontierDbTrait::new();
+        db.expect_mark_url()
+            .withf(|url_id, status| *url_id == 19 && status == "complete_media")
+            .times(1)
+            .returning(|_, _| Ok(()));
+        db.expect_mark_article().times(0);
+        let task = FetchTask {
+            article_id: 7,
+            url_id: 19,
+            url: "https://example.com/image.png".to_string(),
+            depth: 0,
+            priority: Priority::default(),
+            discovered_from: None,
+            use_playwright: false,
+        };
+
+        save_content(
+            task,
+            &filename,
+            b"image bytes",
+            Some(("image".to_string(), "png".to_string())),
+            Arc::new(db),
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read(filename).unwrap(), b"image bytes");
     }
 
     #[test]

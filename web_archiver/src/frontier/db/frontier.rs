@@ -279,7 +279,7 @@ impl FrontierDb {
         Ok(tasks)
     }
 
-    /// Count the number of fetched pages (status = 'complete')
+    /// Count completed article pages and successfully saved media URLs.
     pub fn count_fetched(&self) -> Result<u64> {
         let conn = {
             let lock_span = debug_span!("sqlite_count_fetched_connection_lock");
@@ -289,7 +289,7 @@ impl FrontierDb {
         let query_span = debug_span!("sqlite_count_fetched");
         let _query_guard = query_span.enter();
         let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM frontier WHERE status = 'complete'",
+            "SELECT COUNT(*) FROM frontier WHERE status IN ('complete', 'complete_media')",
             [],
             |row| row.get(0),
         )?;
@@ -319,10 +319,16 @@ impl FrontierDb {
         conn.execute(
             "UPDATE frontier
              SET status = ?2,
-                 attempt_count = CASE WHEN ?2 = 'complete' THEN 0 ELSE attempt_count END,
-                 next_attempt_at = CASE WHEN ?2 = 'complete' THEN NULL ELSE next_attempt_at END,
+                 attempt_count = CASE
+                    WHEN ?2 IN ('complete', 'complete_media') THEN 0
+                    ELSE attempt_count
+                 END,
+                 next_attempt_at = CASE
+                    WHEN ?2 IN ('complete', 'complete_media') THEN NULL
+                    ELSE next_attempt_at
+                 END,
                  latest_fetch_time = CASE
-                     WHEN ?2 = 'complete' THEN strftime('%s', 'now')
+                     WHEN ?2 IN ('complete', 'complete_media') THEN strftime('%s', 'now')
                      ELSE latest_fetch_time
                  END
              WHERE url_id = ?1",

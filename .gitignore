@@ -15,4 +15,5 @@
 /cheese*
 *.jsonl
 /chrome-profile/
+/~/
 /test/

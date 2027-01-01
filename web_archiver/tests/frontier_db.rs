@@ -336,7 +336,7 @@ fn test_article_page_rediscovery_starts_new_attempt_cycle_for_terminal_url() {
 }
 
 #[test]
-fn test_mark_complete_and_counts() {
+fn test_mark_completed_and_counts() {
     let db = setup_db();
     let t1 = FetchTask {
         article_id: 0,
@@ -362,7 +362,7 @@ fn test_mark_complete_and_counts() {
     assert_eq!(db.count_fetched().unwrap(), 1);
     assert_eq!(db.count_pending().unwrap(), 1);
     let c2 = db.claim_next(1).unwrap().pop().unwrap();
-    db.mark(c2.url_id, "complete").unwrap();
+    db.mark(c2.url_id, "complete_media").unwrap();
     assert_eq!(db.count_fetched().unwrap(), 2);
     assert_eq!(db.count_pending().unwrap(), 0);
     let latest_fetch_time: i64 = db
@@ -376,6 +376,59 @@ fn test_mark_complete_and_counts() {
         )
         .unwrap();
     assert!(latest_fetch_time > 0);
+}
+
+#[test]
+fn test_stale_media_completion_is_not_requeued() {
+    let db = setup_db();
+    let article = FetchTask {
+        article_id: 0,
+        url_id: 0,
+        url: "https://example.com/article".to_string(),
+        depth: 0,
+        priority: Priority::default(),
+        discovered_from: None,
+        use_playwright: false,
+    };
+    let media = FetchTask {
+        url: "https://example.com/image.png".to_string(),
+        ..article.clone()
+    };
+    db.enqueue_batch(&[article, media], false).unwrap();
+
+    let claimed = db.claim_next(2).unwrap();
+    for task in &claimed {
+        let status = if task.url.ends_with(".png") {
+            "complete_media"
+        } else {
+            "complete"
+        };
+        db.mark(task.url_id, status).unwrap();
+    }
+    db.conn
+        .lock()
+        .unwrap()
+        .execute("UPDATE frontier SET latest_fetch_time = 0", [])
+        .unwrap();
+
+    assert_eq!(db.requeue_stale_or_failed(1).unwrap(), 1);
+    let requeued = db.claim_next(2).unwrap();
+    assert_eq!(requeued.len(), 1);
+    assert_eq!(requeued[0].url, "https://example.com/article");
+
+    let media_status: String = db
+        .conn
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT frontier.status FROM frontier
+             JOIN urls ON urls.id = frontier.url_id
+             WHERE urls.url = ?1",
+            ["https://example.com/image.png"],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(media_status, "complete_media");
 }
 
 #[test]
